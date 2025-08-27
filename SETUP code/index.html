@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quantum Job Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0F172A; /* Slate 900 */
+      color: #E2E8F0; /* Slate 200 */
+    }
+  </style>
+</head>
+<body class="p-6 md:p-12">
+  <div class="max-w-7xl mx-auto">
+    <header class="text-center mb-10">
+      <h1 class="text-3xl md:text-5xl font-bold mb-2 text-white">Quantum Job Tracker</h1>
+      <p class="text-gray-400">Live status of your quantum computing jobs from IBM.</p>
+      
+      <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-4">
+        <button id="refreshBtn" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-full shadow-lg transition duration-300 w-full sm:w-auto">
+          Refresh All Jobs
+        </button>
+
+        <div class="flex w-full sm:w-auto sm:max-w-md">
+          <input type="text" id="jobIdInput" placeholder="Enter Job ID to search..." class="flex-grow p-2 bg-gray-700 text-white border-2 border-gray-600 rounded-l-full focus:outline-none focus:border-blue-500">
+          <button id="searchBtn" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-r-full shadow-lg transition duration-300">
+            Search
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="loading" class="text-center text-xl mt-10">
+      <p class="animate-pulse">Fetching quantum job data...</p>
+    </div>
+
+    <div id="dashboardContent" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      </div>
+
+    <footer class="text-center mt-12 text-gray-500">
+      <p>&copy; 2025 Quantum Job Dashboard.</p>
+    </footer>
+  </div>
+
+<script>
+  // API base URL for your Express server
+  const API_BASE_URL = 'http://localhost:3000/api/quantum';
+
+  // 🔹 Job card creation helper
+  function createJobCard(job) {
+    let statusColor;
+    switch (job.status) {
+      case 'COMPLETED': statusColor = 'bg-green-600'; break;
+      case 'RUNNING': statusColor = 'bg-yellow-500'; break;
+      case 'QUEUED': statusColor = 'bg-blue-500'; break;
+      case 'FAILED': statusColor = 'bg-red-600'; break;
+      default: statusColor = 'bg-gray-500';
+    }
+    const card = document.createElement('div');
+    card.className = 'bg-gray-800 rounded-2xl shadow-xl p-6 transition-transform transform hover:scale-105 duration-300';
+    card.innerHTML = `
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-white truncate" title="${job.id}">
+          Job ID: <span class="text-gray-400 font-normal text-sm">${job.id.substring(0, 15)}...</span>
+        </h2>
+        <span class="px-3 py-1 text-xs font-bold text-white rounded-full ${statusColor}">
+          ${job.status}
+        </span>
+      </div>
+      <div class="space-y-2 text-gray-400">
+        <p><strong>Backend:</strong> ${job.backend ? job.backend.name : 'N/A'}</p>
+        <p><strong>Submitted:</strong> ${new Date(job.created_at).toLocaleString()}</p>
+        <p><strong>Runtime:</strong> ${job.time_per_step?.running ? job.time_per_step.running + 's' : 'N/A'}</p>
+      </div>
+    `;
+    return card;
+  }
+
+  // 🔹 Loading UI helpers
+  function showLoadingState() {
+    document.getElementById('loading').classList.remove('hidden');
+    document.getElementById('dashboardContent').innerHTML = '';
+  }
+  function hideLoadingState() {
+    document.getElementById('loading').classList.add('hidden');
+  }
+
+  // 🔹 Fetch a list of all recent jobs
+  async function fetchAllJobs() {
+    try {
+      const response = await fetch(`${API_BASE_URL}/jobs`);
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      console.error("Failed to fetch jobs list:", error);
+      return null; // Return null on error
+    }
+  }
+
+  // 🔹 Fetch a single job by its ID
+  async function fetchSingleJob(jobId) {
+    try {
+      const response = await fetch(`${API_BASE_URL}/jobs/${jobId}`);
+      if (!response.ok) {
+        if (response.status === 404) return null; // Job not found is a valid case
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      return await response.json();
+    } catch (error) {
+      console.error(`Failed to fetch job ${jobId}:`, error);
+      return null;
+    }
+  }
+  
+  // 🔹 Render all fetched jobs onto the dashboard
+  async function renderAllJobs() {
+    showLoadingState();
+    const dashboardContent = document.getElementById('dashboardContent');
+    const jobIdInput = document.getElementById('jobIdInput');
+    jobIdInput.value = ''; // Clear search input for a clean refresh
+    
+    const data = await fetchAllJobs();
+
+    if (!data || !data.jobs || data.jobs.length === 0) {
+      dashboardContent.innerHTML = '<p class="text-center text-xl text-gray-500 col-span-full">No recent jobs found or API failed.</p>';
+    } else {
+      data.jobs.forEach(job => dashboardContent.appendChild(createJobCard(job)));
+    }
+    hideLoadingState();
+  }
+
+  // 🔹 Handle the search for a single job
+  async function handleSearch() {
+    const jobId = document.getElementById('jobIdInput').value.trim();
+    if (!jobId) {
+      alert("Please enter a Job ID.");
+      return;
+    }
+    showLoadingState();
+    const dashboardContent = document.getElementById('dashboardContent');
+    const job = await fetchSingleJob(jobId);
+    
+    if (job) {
+      dashboardContent.innerHTML = ''; // Clear previous content
+      dashboardContent.appendChild(createJobCard(job));
+    } else {
+      dashboardContent.innerHTML = `<p class="text-center text-xl text-red-500 col-span-full">Job with ID "${jobId}" not found.</p>`;
+    }
+    hideLoadingState();
+  }
+
+  // 🔹 Event listeners
+  document.getElementById('refreshBtn').addEventListener('click', renderAllJobs);
+  document.getElementById('searchBtn').addEventListener('click', handleSearch);
+  document.getElementById('jobIdInput').addEventListener('keyup', (event) => {
+    if (event.key === 'Enter') handleSearch();
+  });
+
+  // 🔹 Initial load
+  window.onload = renderAllJobs;
+</script>
+
+</body>
+</html>
