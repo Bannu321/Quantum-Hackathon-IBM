@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quantum Job Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0F172A; /* Slate 900 */
+      color: #E2E8F0; /* Slate 200 */
+    }
+  </style>
+</head>
+<body class="p-6 md:p-12">
+  <div class="max-w-7xl mx-auto">
+    <header class="text-center mb-10">
+      <h1 class="text-3xl md:text-5xl font-bold mb-2 text-white">Quantum Job Tracker</h1>
+      <p class="text-gray-400">Live status of your quantum computing jobs from IBM.</p>
+    
+      <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-4">
+        <button id="refreshBtn" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-full shadow-lg transition duration-300 w-full sm:w-auto">
+          Refresh All Jobs
+        </button>
+
+        <div class="flex w-full sm:w-auto sm:max-w-md">
+          <input type="text" id="jobIdInput" placeholder="Enter Job ID to search..." class="flex-grow p-2 bg-gray-700 text-white border-2 border-gray-600 rounded-l-full focus:outline-none focus:border-blue-500">
+          <button id="searchBtn" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-r-full shadow-lg transition duration-300">
+            Search
+          </button>
+        </div>
+
+        <!-- ⭐ Mock/Real Toggle -->
+        <!-- ⭐ Add this inside your header buttons -->
+        <button id="toggleModeBtn" 
+          class="px-6 py-2 bg-gray-700 hover:bg-gray-600 text-white font-semibold rounded-full shadow-lg transition duration-300 w-full sm:w-auto">
+          Mode: Real API
+        </button>
+
+      </div>
+    </header>
+
+
+    <div id="chartsSection" class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+      <div class="bg-gray-800 p-6 rounded-2xl shadow-xl">
+        <h3 class="text-xl font-semibold text-white mb-4">Job Status Distribution</h3>
+        <div class="relative h-80">
+          <canvas id="statusChart"></canvas>
+        </div>
+      </div>
+      <div class="bg-gray-800 p-6 rounded-2xl shadow-xl">
+        <h3 class="text-xl font-semibold text-white mb-4">Backend Usage</h3>
+        <div class="relative h-80">
+          <canvas id="backendChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div id="loading" class="text-center text-xl mt-10">
+      <p class="animate-pulse">Fetching quantum job data...</p>
+    </div>
+
+    <div id="dashboardContent" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      </div>
+
+    <footer class="text-center mt-12 text-gray-500">
+      <p>&copy; 2025 Quantum Job Dashboard.</p>
+    </footer>
+  </div>
+
+<script>
+  const API_BASE_URL = 'http://localhost:3000/api/quantum';
+
+  let statusChartInstance = null;
+  let backendChartInstance = null;
+
+  function formatRelativeTime(isoString) {
+    if (!isoString) return 'N/A';
+    const date = new Date(isoString);
+    const now = new Date();
+    const seconds = Math.round((now - date) / 1000);
+
+    const intervals = [
+        { label: 'year', seconds: 31536000 },
+        { label: 'month', seconds: 2592000 },
+        { label: 'day', seconds: 86400 },
+        { label: 'hour', seconds: 3600 },
+        { label: 'minute', seconds: 60 },
+        { label: 'second', seconds: 1 }
+    ];
+
+    for (const interval of intervals) {
+        const count = Math.floor(seconds / interval.seconds);
+        if (count >= 1) {
+            return `${count} ${interval.label}${count > 1 ? 's' : ''} ago`;
+        }
+    }
+    return 'just now';
+  }
+  
+  function createJobCard(job) {
+    const jobStatus = job.state?.status || job.status || 'UNKNOWN'; 
+    let statusColor;
+    switch (jobStatus) {
+      case 'Completed': case 'COMPLETED': statusColor = 'bg-green-600'; break;
+      case 'Running':   case 'RUNNING':   statusColor = 'bg-yellow-500'; break;
+      case 'Queued':    case 'QUEUED':    statusColor = 'bg-blue-500'; break;
+      case 'Failed':    case 'FAILED':    statusColor = 'bg-red-600'; break;
+      default:          statusColor = 'bg-gray-500';
+    }
+
+    const submissionDate = job.created ? new Date(job.created) : null;
+    const fullDateString = submissionDate ? submissionDate.toLocaleString() : 'N/A';
+    const timeAgo = formatRelativeTime(job.created);
+
+    const backendName = (typeof job.backend === 'object' && job.backend !== null) 
+                        ? job.backend.name 
+                        : job.backend;
+
+    const card = document.createElement('div');
+    card.className = 'bg-gray-800 rounded-2xl shadow-xl p-6 transition-transform transform hover:scale-105 duration-300';
+    card.innerHTML = `
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-white truncate" title="${job.id}">
+          Job ID: <span class="text-gray-400 font-normal text-sm">${job.id.substring(0, 15)}...</span>
+        </h2>
+        <span class="px-3 py-1 text-xs font-bold text-white rounded-full ${statusColor}">
+          ${jobStatus}
+        </span>
+      </div>
+      <div class="space-y-2 text-gray-400">
+        <p><strong>Backend:</strong> ${backendName || 'N/A'}</p>
+        <p title="Submitted on: ${fullDateString}">
+            <strong>Submitted:</strong> ${timeAgo}
+        </p>
+        <p><strong>Program:</strong> ${job.program?.id || 'N/A'}</p>
+        <p><strong>Cost:</strong> ${job.cost ? `${job.cost.toLocaleString()} credits` : 'N/A'}</p>
+      </div>
+    `;
+    return card;
+  }
+
+  function updateCharts(jobs) {
+    const statusCounts = {};
+    const backendCounts = {};
+
+    jobs.forEach(job => {
+      const status = job.state?.status || job.status || 'UNKNOWN';
+      const backendName = (typeof job.backend === 'object' && job.backend !== null) ? job.backend.name : job.backend;
+      
+      statusCounts[status] = (statusCounts[status] || 0) + 1;
+      if (backendName) {
+        backendCounts[backendName] = (backendCounts[backendName] || 0) + 1;
+      }
+    });
+
+    const statusCtx = document.getElementById('statusChart').getContext('2d');
+    if (statusChartInstance) {
+      statusChartInstance.destroy();
+    }
+    statusChartInstance = new Chart(statusCtx, {
+      type: 'pie',
+      data: {
+        labels: Object.keys(statusCounts),
+        datasets: [{
+          data: Object.values(statusCounts),
+          backgroundColor: ['#16A34A', '#F59E0B', '#3B82F6', '#EF4444', '#6B7280'],
+          borderColor: '#1F2937',
+        }]
+      },
+      options: {
+        responsive: true,
+        // ⭐ UPDATED: Ensure chart fills the container vertically
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: 'top',
+            labels: { color: '#E2E8F0' }
+          }
+        }
+      }
+    });
+
+    const backendCtx = document.getElementById('backendChart').getContext('2d');
+    if (backendChartInstance) {
+      backendChartInstance.destroy();
+    }
+    backendChartInstance = new Chart(backendCtx, {
+      type: 'bar',
+      data: {
+        labels: Object.keys(backendCounts),
+        datasets: [{
+          label: 'Job Count',
+          data: Object.values(backendCounts),
+          backgroundColor: '#4F46E5',
+          // ⭐ UPDATED: Makes the bars thinner
+          barPercentage: 0.5,
+        }]
+      },
+      options: {
+        responsive: true,
+        // ⭐ UPDATED: Ensure chart fills the container vertically
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false }
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { color: '#94A3B8', stepSize: 1 },
+            grid: { color: '#334155' }
+          },
+          x: {
+            ticks: { color: '#94A3B8' },
+            grid: { color: '#334155' }
+          }
+        }
+      }
+    });
+  }
+
+  function showLoadingState() {
+    document.getElementById('loading').classList.remove('hidden');
+    document.getElementById('dashboardContent').innerHTML = '';
+    document.getElementById('chartsSection').classList.add('hidden');
+  }
+
+  function hideLoadingState() {
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('chartsSection').classList.remove('hidden');
+  }
+
+
+
+  let useMockData = false; // ⭐ Default: real API mode
+
+// ⭐ Helper to generate mock jobs dynamically
+function generateMockJobs(count = 6) {
+  const statuses = ["COMPLETED", "RUNNING", "QUEUED", "FAILED"];
+  const backends = ["ibmq_qasm_simulator", "ibm_oslo", "ibm_perth", "ibm_toronto", "ibm_lagos"];
+  const programs = ["grovers-algorithm", "quantum-fourier", "shors-factoring", "simulator-test"];
+
+  const jobs = [];
+  for (let i = 0; i < count; i++) {
+    const randomStatus = statuses[Math.floor(Math.random() * statuses.length)];
+    const randomBackend = backends[Math.floor(Math.random() * backends.length)];
+    const randomProgram = programs[Math.floor(Math.random() * programs.length)];
+    const createdTime = new Date(Date.now() - Math.random() * 1000 * 60 * 60).toISOString(); // last hour
+
+    jobs.push({
+      id: `mockJob_${Math.random().toString(36).substring(2, 10)}`,
+      status: randomStatus,
+      backend: { name: randomBackend },
+      created: createdTime,
+      program: { id: randomProgram },
+      cost: Math.floor(Math.random() * 100) + 1,
+    });
+  }
+  return { jobs };
+}
+
+// ⭐ Modified fetch functions
+async function fetchAllJobs() {
+  if (useMockData) {
+    console.log("🔄 Using mock data instead of API");
+    return generateMockJobs(); // auto generate fake jobs
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}/jobs`);
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    console.error("Failed to fetch jobs list:", error);
+    return null;
+  }
+}
+
+async function fetchSingleJob(jobId) {
+  if (useMockData) {
+    console.log("🔄 Searching mock jobs instead of API");
+    const mockData = generateMockJobs();
+    return mockData.jobs.find(j => j.id.includes(jobId)) || null;
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}/jobs/${jobId}`);
+    if (!response.ok) {
+      if (response.status === 404) return null;
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    return await response.json();
+  } catch (error) {
+    console.error(`Failed to fetch job ${jobId}:`, error);
+    return null;
+  }
+}
+
+// ⭐ Toggle button logic
+document.getElementById("toggleModeBtn").addEventListener("click", () => {
+  useMockData = !useMockData;
+  const btn = document.getElementById("toggleModeBtn");
+  btn.textContent = `Mode: ${useMockData ? "Mock Data" : "Real API"}`;
+  renderAllJobs();
+});
+
+
+
+  
+  async function renderAllJobs() {
+    showLoadingState();
+    const dashboardContent = document.getElementById('dashboardContent');
+    const jobIdInput = document.getElementById('jobIdInput');
+    jobIdInput.value = '';
+    
+    const data = await fetchAllJobs();
+
+    if (!data || !data.jobs || data.jobs.length === 0) {
+      dashboardContent.innerHTML = '<p class="text-center text-xl text-gray-500 col-span-full">No recent jobs found or API failed.</p>';
+      document.getElementById('chartsSection').classList.add('hidden');
+    } else {
+      data.jobs.forEach(job => dashboardContent.appendChild(createJobCard(job)));
+      updateCharts(data.jobs);
+    }
+    hideLoadingState();
+  }
+
+  async function handleSearch() {
+    const jobId = document.getElementById('jobIdInput').value.trim();
+    if (!jobId) {
+      alert("Please enter a Job ID.");
+      return;
+    }
+    showLoadingState();
+    const dashboardContent = document.getElementById('dashboardContent');
+    const job = await fetchSingleJob(jobId);
+    
+    if (job) {
+      dashboardContent.innerHTML = '';
+      dashboardContent.appendChild(createJobCard(job));
+      updateCharts([job]);
+    } else {
+      dashboardContent.innerHTML = `<p class="text-center text-xl text-red-500 col-span-full">Job with ID "${jobId}" not found.</p>`;
+      document.getElementById('chartsSection').classList.add('hidden');
+    }
+    hideLoadingState();
+  }
+
+  document.getElementById('refreshBtn').addEventListener('click', renderAllJobs);
+  document.getElementById('searchBtn').addEventListener('click', handleSearch);
+  document.getElementById('jobIdInput').addEventListener('keyup', (event) => {
+    if (event.key === 'Enter') handleSearch();
+  });
+
+  window.onload = renderAllJobs;
+</script>
+
+</body>
+</html>
